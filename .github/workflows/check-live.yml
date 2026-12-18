@@ -26,6 +26,22 @@ jobs:
       - name: Wait for the CDN to pick up a fresh deploy
         if: github.event_name == 'workflow_run'
         run: sleep 60
+      - name: How the domain is set up (DNS and each redirect hop)
+        run: |
+          for h in gahshomar.org www.gahshomar.org; do
+            for t in A AAAA CNAME; do echo "$h $t: $(dig +short $h $t | tr '\n' ' ')"; done
+          done
+          for url in http://gahshomar.org/ https://gahshomar.org/ http://www.gahshomar.org/ https://gahshomar.github.io/; do
+            echo "== $url"
+            u=$url
+            for i in 1 2 3 4 5 6; do
+              hdr=$(curl -sS -o /dev/null -D - --max-time 15 "$u" | tr -d '\r') || { echo "  curl failed"; break; }
+              code=$(echo "$hdr" | head -1); loc=$(echo "$hdr" | grep -i '^location:' | cut -d' ' -f2-); srv=$(echo "$hdr" | grep -i '^server:' | cut -d' ' -f2-)
+              echo "  $u -> $code (server: $srv)${loc:+ -> $loc}"
+              [ -z "$loc" ] && break
+              case "$loc" in http*) u=$loc ;; *) u="${u%/}$loc" ;; esac
+            done
+          done
       - name: Both addresses load the app, with no redirect loop
         run: |
           fail=0
