@@ -1,7 +1,8 @@
 # Checks the live site after every GitHub Pages deploy, daily, and on demand:
-# 1. gahshomar.org and gahshomar.github.io both end in a 200 page of the web app, with no redirect loop.
+# 1. https://gahshomar.org/ serves the web app (200, valid certificate), and gahshomar.github.io,
+#    www and http all end there, with no redirect loop.
 # 2. The web app's Playwright end-to-end suite (Persian and English, desktop and phone) passes
-#    against https://gahshomar.github.io/.
+#    against https://gahshomar.org/.
 # A failure here means the live site is broken: the run turns red and GitHub emails the repo admins.
 name: Check live site
 
@@ -42,17 +43,24 @@ jobs:
               case "$loc" in http*) u=$loc ;; *) u="${u%/}$loc" ;; esac
             done
           done
-      - name: Both addresses load the app, with no redirect loop
+      - name: Every address ends at https://gahshomar.org/ with the app, no redirect loop
         run: |
-          fail=0
-          for url in https://gahshomar.org/ https://gahshomar.github.io/; do
-            out=$(curl -sS -L --max-redirs 5 -o page.html -w '%{http_code} %{num_redirects} %{url_effective}' "$url") || { echo "::error::$url failed (curl exit $?, a redirect loop shows as exit 47)"; fail=1; continue; }
-            echo "$url -> $out"
-            set -- $out
-            if [ "$1" != 200 ]; then echo "::error::$url ended in HTTP $1"; fail=1; fi
-            if ! grep -q 'id="root"' page.html; then echo "::error::$url did not serve the web app"; fail=1; fi
+          # After a domain change Pages can take a while to issue the certificate: retry for up to 20 minutes.
+          for attempt in $(seq 1 20); do
+            fail=0
+            for url in https://gahshomar.org/ http://gahshomar.org/ https://www.gahshomar.org/ https://gahshomar.github.io/; do
+              out=$(curl -sS -L --max-redirs 5 -o page.html -w '%{http_code} %{num_redirects} %{url_effective}' "$url") || { echo "$url: curl exit $? (47 = redirect loop, 60 = certificate)"; fail=1; continue; }
+              echo "$url -> $out"
+              set -- $out
+              [ "$1" = 200 ] || { echo "$url ended in HTTP $1"; fail=1; }
+              [ "$3" = https://gahshomar.org/ ] || { echo "$url ended at $3, not https://gahshomar.org/"; fail=1; }
+              grep -q 'id="root"' page.html || { echo "$url did not serve the web app"; fail=1; }
+            done
+            [ $fail = 0 ] && exit 0
+            echo "attempt $attempt failed; retrying in 60 s"; sleep 60
           done
-          exit $fail
+          echo "::error::gahshomar.org is not serving the web app correctly (see the lines above)"
+          exit 1
       - uses: actions/checkout@v4
         with:
           repository: Gahshomar/gahshomar
@@ -63,7 +71,7 @@ jobs:
           node-version: 22
       - name: End-to-end tests against the live site
         env:
-          E2E_BASE_URL: https://gahshomar.github.io/
+          E2E_BASE_URL: https://gahshomar.org/
           CI: '1'
         run: |
           mkdir -p "$RUNNER_TEMP/live" && cp -r web/e2e web/playwright.config.ts "$RUNNER_TEMP/live/"

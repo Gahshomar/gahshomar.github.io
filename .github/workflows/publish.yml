@@ -3,8 +3,8 @@
 # so no token or secret is needed: this workflow pulls from it and commits the built site here.
 #
 # Runs hourly and on demand; it only publishes when master of the source repository has moved.
-# No CNAME file: gahshomar.org forwards to gahshomar.github.io, and a CNAME here would make
-# GitHub redirect back to gahshomar.org, which loops.
+# The CNAME file gives Pages the custom domain gahshomar.org. Its DNS points at GitHub Pages
+# (A/AAAA records, www CNAME gahshomar.github.io). Before the DNS points here, a CNAME loops.
 name: Publish web app
 
 on:
@@ -73,6 +73,7 @@ jobs:
         run: |
           find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name README.md -exec rm -rf {} +
           cp -r ../src/web/dist/. .
+          echo gahshomar.org > CNAME
           touch .nojekyll
           echo "${{ steps.check.outputs.commit }}" > .source-commit
           git add -A
