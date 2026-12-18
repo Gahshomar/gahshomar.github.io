@@ -1,0 +1,64 @@
+# Checks the live site after every GitHub Pages deploy, daily, and on demand:
+# 1. gahshomar.org and gahshomar.github.io both end in a 200 page of the web app, with no redirect loop.
+# 2. The web app's Playwright end-to-end suite (Persian and English, desktop and phone) passes
+#    against https://gahshomar.github.io/.
+# A failure here means the live site is broken: the run turns red and GitHub emails the repo admins.
+name: Check live site
+
+on:
+  workflow_run:
+    workflows: [pages-build-deployment]
+    types: [completed]
+  push:
+    branches: [master]
+    paths: ['.github/workflows/check-live.yml']
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for the CDN to pick up a fresh deploy
+        if: github.event_name == 'workflow_run'
+        run: sleep 60
+      - name: Both addresses load the app, with no redirect loop
+        run: |
+          fail=0
+          for url in https://gahshomar.org/ https://gahshomar.github.io/; do
+            out=$(curl -sS -L --max-redirs 5 -o page.html -w '%{http_code} %{num_redirects} %{url_effective}' "$url") || { echo "::error::$url failed (curl exit $?, a redirect loop shows as exit 47)"; fail=1; continue; }
+            echo "$url -> $out"
+            set -- $out
+            if [ "$1" != 200 ]; then echo "::error::$url ended in HTTP $1"; fail=1; fi
+            if ! grep -q 'id="root"' page.html; then echo "::error::$url did not serve the web app"; fail=1; fi
+          done
+          exit $fail
+      - uses: actions/checkout@v4
+        with:
+          repository: Gahshomar/gahshomar
+          ref: master
+          sparse-checkout: web
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: End-to-end tests against the live site
+        env:
+          E2E_BASE_URL: https://gahshomar.github.io/
+          CI: '1'
+        run: |
+          mkdir -p "$RUNNER_TEMP/live" && cp -r web/e2e web/playwright.config.ts "$RUNNER_TEMP/live/"
+          cd "$RUNNER_TEMP/live"
+          npm init -y > /dev/null
+          npm i --no-audit --no-fund "@playwright/test@$(node -p "require('$GITHUB_WORKSPACE/web/package.json').devDependencies['@playwright/test']")"
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: ${{ runner.temp }}/live/playwright-report
+          retention-days: 7
