@@ -87,7 +87,9 @@ jobs:
       - name: Install Playwright
         id: pw
         run: |
-          v=$(node -p "require('./src/web/package.json').devDependencies['@playwright/test']")
+          # The exact Playwright (and so Chromium) the monorepo's lock file pins: the visual
+          # baselines were rendered with it, and another Chromium draws text a little differently.
+          v=$(node -p "require('./src/web/package-lock.json').packages['node_modules/@playwright/test'].version")
           mkdir -p "$RUNNER_TEMP/live" && cp -r src/web/e2e src/web/playwright.config.ts "$RUNNER_TEMP/live/"
           cd "$RUNNER_TEMP/live"
           npm init -y > /dev/null
@@ -116,3 +118,32 @@ jobs:
           name: playwright-report
           path: ${{ runner.temp }}/live/playwright-report
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: ${{ runner.temp }}/live/test-results
+          retention-days: 7
+
+  # When the live check fails, put its pictures (actual, expected, diff) on the branch
+  # live-check-failures, so they can be looked at with git alone. Only this job may write.
+  pictures:
+    needs: check
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-results
+          path: failures
+      - run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout --orphan live-check-failures
+          git rm -rq --cached . && find . -mindepth 1 -maxdepth 1 ! -name .git ! -name failures -exec rm -rf {} +
+          find failures -type f ! -name '*.png' -delete
+          git add failures && git commit -qm "Live check failure pictures, run ${{ github.run_id }}"
+          git push -f origin live-check-failures
