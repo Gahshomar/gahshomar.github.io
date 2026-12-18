@@ -90,7 +90,8 @@ jobs:
           # The exact Playwright (and so Chromium) the monorepo's lock file pins: the visual
           # baselines were rendered with it, and another Chromium draws text a little differently.
           v=$(node -p "require('./src/web/package-lock.json').packages['node_modules/@playwright/test'].version")
-          mkdir -p "$RUNNER_TEMP/live" && cp -r src/web/e2e src/web/playwright.config.ts "$RUNNER_TEMP/live/"
+          # The tests read the tour spec and UI strings from web/src, so copy that too.
+          mkdir -p "$RUNNER_TEMP/live" && cp -r src/web/e2e src/web/src src/web/playwright.config.ts "$RUNNER_TEMP/live/"
           cd "$RUNNER_TEMP/live"
           npm init -y > /dev/null
           npm i --no-audit --no-fund "@playwright/test@$v"
