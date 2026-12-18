@@ -2,7 +2,9 @@
 # repository, which GitHub Pages serves at gahshomar.org. The source repository is public,
 # so no token or secret is needed: this workflow pulls from it and commits the built site here.
 #
-# Runs hourly and on demand; it only publishes when master of the source repository has moved.
+# Runs every 10 minutes and on demand; it only builds when master of the source repository has
+# moved, so most runs take a few seconds. The build tools come from the source repository's
+# .github/actions/wasm-tools, so they always match the commit being built.
 # The CNAME file gives Pages the custom domain gahshomar.org. Its DNS points at GitHub Pages
 # (A/AAAA records, www CNAME gahshomar.github.io). Before the DNS points here, a CNAME loops.
 name: Publish web app
@@ -12,7 +14,7 @@ on:
     branches: [master]
     paths: ['.github/workflows/publish.yml']
   schedule:
-    - cron: '17 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -25,6 +27,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,18 +53,24 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - if: steps.check.outputs.build == 'true'
-        uses: taiki-e/install-action@v2
+        uses: Swatinem/rust-cache@v2
         with:
-          tool: wasm-pack
+          workspaces: src
+      - if: steps.check.outputs.build == 'true'
+        uses: ./src/.github/actions/wasm-tools
+        with:
+          working-directory: src
       - if: steps.check.outputs.build == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: src/web/package-lock.json
       - name: Build
         if: steps.check.outputs.build == 'true'
         working-directory: src
         run: |
-          wasm-pack build wasm --target web --profile wasm-release --out-dir pkg
+          wasm-pack build wasm --mode no-install --target web --profile wasm-release --out-dir pkg
           cd web
           npm ci
           npm run typecheck

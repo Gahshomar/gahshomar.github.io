@@ -23,10 +23,24 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - name: Wait for the CDN to pick up a fresh deploy
-        if: github.event_name == 'workflow_run'
-        run: sleep 60
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .source-commit
+          sparse-checkout-cone-mode: false
+      - name: Wait until the site serves the latest publish
+        run: |
+          # Every publish writes the source commit to /.source-commit; poll for it rather than
+          # guess how long the CDN takes. Only a warning if it never shows: the checks below
+          # still test whatever is live.
+          want=$(cat .source-commit)
+          for i in $(seq 1 60); do
+            got=$(curl -sS --max-time 10 "https://gahshomar.org/.source-commit?nocache=$i" || true)
+            [ "$got" = "$want" ] && { echo "Live site serves $want (after $((i - 1)) polls)"; exit 0; }
+            sleep 10
+          done
+          echo "::warning::After 10 minutes https://gahshomar.org/.source-commit is '$got', not $want"
       - name: How the domain is set up (DNS and each redirect hop)
         run: |
           for h in gahshomar.org www.gahshomar.org; do
@@ -66,19 +80,35 @@ jobs:
           repository: Gahshomar/gahshomar
           ref: master
           sparse-checkout: web
+          path: src
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install Playwright
+        id: pw
+        run: |
+          v=$(node -p "require('./src/web/package.json').devDependencies['@playwright/test']")
+          mkdir -p "$RUNNER_TEMP/live" && cp -r src/web/e2e src/web/playwright.config.ts "$RUNNER_TEMP/live/"
+          cd "$RUNNER_TEMP/live"
+          npm init -y > /dev/null
+          npm i --no-audit --no-fund "@playwright/test@$v"
+          echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: pw-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
       - name: End-to-end tests against the live site
+        working-directory: ${{ runner.temp }}/live
         env:
           E2E_BASE_URL: https://gahshomar.org/
           CI: '1'
         run: |
-          mkdir -p "$RUNNER_TEMP/live" && cp -r web/e2e web/playwright.config.ts "$RUNNER_TEMP/live/"
-          cd "$RUNNER_TEMP/live"
-          npm init -y > /dev/null
-          npm i --no-audit --no-fund "@playwright/test@$(node -p "require('$GITHUB_WORKSPACE/web/package.json').devDependencies['@playwright/test']")"
-          npx playwright install --with-deps chromium
+          if [ '${{ steps.pw-cache.outputs.cache-hit }}' = true ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps --only-shell chromium
+          fi
           npx playwright test
       - uses: actions/upload-artifact@v4
         if: failure()
