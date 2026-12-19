@@ -1,5 +1,6 @@
-# Publishes the Gahshomar web app (built from Gahshomar/gahshomar, folder web/) to this
-# repository, which GitHub Pages serves at gahshomar.org. The source repository is public,
+# Publishes gahshomar.org from Gahshomar/gahshomar to this repository, which GitHub Pages serves:
+# the website (folder site/, built by site/tools/build_site.py) at / with a page per platform
+# (/android/, /apple/, ...), and the web app (folder web/) at /app/. The source repository is public,
 # so no token or secret is needed: this workflow pulls from it and commits the built site here.
 #
 # Runs every 10 minutes and on demand; it only builds when master of the source repository has
@@ -7,7 +8,7 @@
 # .github/actions/wasm-tools, so they always match the commit being built.
 # The CNAME file gives Pages the custom domain gahshomar.org. Its DNS points at GitHub Pages
 # (A/AAAA records, www CNAME gahshomar.github.io). Before the DNS points here, a CNAME loops.
-name: Publish web app
+name: Publish website and web app
 
 on:
   push:
@@ -81,7 +82,10 @@ jobs:
         working-directory: site
         run: |
           find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name README.md -exec rm -rf {} +
-          cp -r ../src/web/dist/. .
+          python3 ../src/site/tools/build_site.py .
+          mkdir app && cp -r ../src/web/dist/. app/
+          # Browsers ask for these at the root, whatever the page says.
+          cp app/favicon.ico app/apple-touch-icon.png .
           echo gahshomar.org > CNAME
           touch .nojekyll
           echo "${{ steps.check.outputs.commit }}" > .source-commit
@@ -89,5 +93,5 @@ jobs:
           if git diff --cached --quiet; then echo "Nothing changed"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Publish web app from Gahshomar/gahshomar@${{ steps.check.outputs.commit }}"
+          git commit -m "Publish website and web app from Gahshomar/gahshomar@${{ steps.check.outputs.commit }}"
           git push
